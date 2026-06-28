@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+Results/
+POD/*.npy
+POD/*.npz
+POD/*.png
+POD/*.txt
+POD-ANN/datasets/
+POD-ANN/models/
+POD-ANN/results/
