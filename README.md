@@ -36,7 +36,8 @@ Generated outputs are kept under `Results/`:
 - `Results/FOM/`: single HDM test plots/summaries.
 - `Results/PROM/`: linear POD-LSPG PROM outputs.
 - `Results/HPROM/`: linear POD-ECSW-LSPG HPROM outputs.
-- `Results/PROM-ANN/`: ANN-assisted Case 2 PROM/HPROM outputs.
+- `Results/PROM-ANN/`: ANN training/evaluation and full-residual Case 2 PROM-ANN outputs.
+- `Results/HPROM-ANN/`: ECSW hyper-reduced Case 2 HPROM-ANN outputs.
 
 Generate or load the 9 training FOM snapshot sets:
 
@@ -146,10 +147,23 @@ Generated PROM-ANN run outputs live under:
 - `Results/PROM-ANN/Training/`: ANN training logs and summaries.
 - `Results/PROM-ANN/Evaluation/`: coefficient evaluation summaries.
 - `Results/PROM-ANN/Case2PROM/`: full-residual Case 2 PROM runs.
-- `Results/PROM-ANN/Case2HPROM/`: ECSW hyper-reduced Case 2 HPROM runs.
 
-Build the temporary exact PROM-solved `q_tot` dataset on a 5x5 parameter grid.
-The teacher coefficients are full 143-mode linear PROM solutions:
+Generated HPROM-ANN run outputs live under:
+
+- `Results/HPROM-ANN/Case2/`: ECSW hyper-reduced Case 2 HPROM-ANN runs.
+
+Build the original exact PROM-solved `q_tot` dataset on the 9-parameter
+`3x3` training grid. The teacher coefficients are full 143-mode linear PROM
+solutions:
+
+```bash
+python3 -B POD-ANN/stage2_build_qtot_dataset.py \
+  --source prom \
+  --training-preset 3x3
+```
+
+For the current Case 2 test, we are using a temporary 5x5 PROM-teacher
+coefficient grid:
 
 ```bash
 python3 -B POD-ANN/stage2_build_qtot_dataset.py \
@@ -157,10 +171,20 @@ python3 -B POD-ANN/stage2_build_qtot_dataset.py \
   --training-preset 5x5
 ```
 
-For this temporary 5x5 run, the old Q2/Q4 coordinates lie on the training grid,
-so they are no longer an independent validation split. Add
-`--recompute-existing` only when you explicitly want to rebuild cached teacher
-coefficients.
+This 5x5 command solves only the full linear PROM teacher trajectories needed
+for `q_tot(mu,t)` and stores `q_tot.npy`, `mu.npy`, `t.npy`, and small PROM
+stats. It does not compute extra HDM/FOM snapshots by default, because ANN
+training only needs the coefficient targets. Add `--compare-hdm` only if you
+explicitly want PROM-vs-HDM state errors; add `--plot` only if you also want
+HDM comparison plots. Both options populate `Results/param_snaps/`.
+
+Note for the student: the physically clean baseline is the original
+9-parameter `3x3` grid. We were not able to find an ANN architecture that maps
+`(mu1, mu2, t) -> q_tot` accurately enough on that sparse grid for the very
+sharp Case 2 reconstruction, so the 5x5 grid is a temporary test dataset built
+from linear PROM coefficients. It is not an additional HDM training campaign.
+Add `--recompute-existing` only when you explicitly want to rebuild cached
+teacher coefficients.
 
 Train the master ANN with architecture `32, 64, 128, 256, 256`, ELU activation,
 AdamW, `ReduceLROnPlateau`, and the secondary-relative objective on
@@ -194,7 +218,7 @@ python3 -B POD-ANN/run_prom_ann_case_2_suite.py \
   --n-primary 10
 ```
 
-Run the standard three ECSW hyper-reduced PROM-ANN Case 2 HPROM points:
+Run the standard three ECSW hyper-reduced HPROM-ANN Case 2 points:
 
 ```bash
 python3 -B POD-ANN/run_hprom_ann_case_2_suite.py \
@@ -202,6 +226,33 @@ python3 -B POD-ANN/run_hprom_ann_case_2_suite.py \
   --n-primary 10
 ```
 
-The first Case 2 HPROM run builds the ECSW weights at
-`POD/ecsw_weights_case2_primary_n10.npy` if they are missing. Later runs reuse
-those weights automatically.
+The first HPROM-ANN Case 2 run builds the ECSW weights at
+`POD/ecsw_weights_case2_primary_n10.npy` if they are missing. The weights are
+trained from the cached 9 baseline HDM training trajectories, but each selected
+current snapshot is first projected onto the PROM-ANN Case 2 manifold
+
+```text
+u = u_ref + V[:, 0:10] q_primary + V[:, 10:143] q_secondary_ANN(mu,t)
+```
+
+and the ECSW rows use `du/dq_primary = V[:, 0:10]`. This follows the 2D
+workbench pattern and avoids rerunning the 9 full PROM-ANN Case 2 trajectories
+just to build ECM weights. Existing old weights without this Case 2 metadata
+are treated as stale and rebuilt automatically. Later runs reuse valid Case 2
+weights automatically.
+
+The default HPROM-ANN ECSW build uses 1% of the 9 training parameter-time
+pairs. This is a fast hyper-reduced approximation, not an exact full-residual
+PROM-ANN recovery. If the HPROM-ANN curves need to track the full PROM-ANN
+curves more tightly, force a fresh ECSW build with a larger snapshot subset and
+tighter ECM tolerances:
+
+```bash
+python3 -B POD-ANN/run_hprom_ann_case_2_suite.py \
+  --model-path POD-ANN/models/qtot_master_n143_case2_5x5.pt \
+  --n-primary 10 \
+  --compute-ecsw \
+  --ecsw-snapshot-percent 5.0 \
+  --ecm-svd-tol 1e-10 \
+  --ecm-tol 1e-10
+```

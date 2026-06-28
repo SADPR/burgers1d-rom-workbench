@@ -146,6 +146,76 @@ def inviscid_burgers_implicit1d_lspg_pod_ann_case2(
     return snaps, timings
 
 
+def compute_ecsw_training_matrix_1d_pod_ann_case2(
+    snaps,
+    prev_snaps,
+    t_samples,
+    basis_primary,
+    basis_secondary,
+    secondary_coordinate_fn,
+    grid_x,
+    dt,
+    mu,
+    u_ref=None,
+):
+    """
+    ECSW training matrix for the 1D POD-ANN Case 2 manifold.
+
+    For each selected HDM training snapshot, project the current state onto
+
+        u(y,t;mu) = u_ref + V_p y + V_s q_s^ANN(mu,t),
+
+    then build the LSPG cell contributions using du/dy = V_p.
+    """
+    snaps = np.asarray(snaps, dtype=np.float64)
+    prev_snaps = np.asarray(prev_snaps, dtype=np.float64)
+    t_samples = np.asarray(t_samples, dtype=np.float64).reshape(-1)
+    basis_primary = np.asarray(basis_primary, dtype=np.float64)
+    basis_secondary = np.asarray(basis_secondary, dtype=np.float64)
+
+    if snaps.ndim != 2:
+        raise ValueError(f"snaps must be 2D, got shape {snaps.shape}.")
+    if prev_snaps.shape != snaps.shape:
+        raise ValueError(f"prev_snaps shape {prev_snaps.shape} must match snaps shape {snaps.shape}.")
+    if t_samples.size != snaps.shape[1]:
+        raise ValueError(f"t_samples length {t_samples.size} must match snapshots {snaps.shape[1]}.")
+    if basis_primary.shape[0] != snaps.shape[0] or basis_secondary.shape[0] != snaps.shape[0]:
+        raise ValueError(
+            "Basis/state mismatch: "
+            f"snaps={snaps.shape}, primary={basis_primary.shape}, secondary={basis_secondary.shape}."
+        )
+
+    n_cells, n_snaps = snaps.shape
+    n_primary = int(basis_primary.shape[1])
+    n_secondary = int(basis_secondary.shape[1])
+    u_ref = _prepare_reference(u_ref, n_cells)
+
+    C = np.zeros((n_primary * n_snaps, n_cells), dtype=np.float64)
+    Dxec, Eye = get_ops(grid_x)
+
+    for isnap in range(n_snaps):
+        snap = snaps[:, isnap]
+        snap_prev = prev_snaps[:, isnap]
+        t_now = float(t_samples[isnap])
+        qs = np.asarray(secondary_coordinate_fn(t_now), dtype=np.float64).reshape(-1)
+        if qs.size != n_secondary:
+            raise ValueError(f"ANN secondary coordinate size {qs.size}, expected {n_secondary}.")
+
+        offset = u_ref + basis_secondary @ qs
+        q_primary, *_ = np.linalg.lstsq(basis_primary, snap - offset, rcond=None)
+        u_case2 = offset + basis_primary @ q_primary
+
+        ires = inviscid_burgers_res1d(u_case2, grid_x, dt, snap_prev, mu, Dxec)
+        Ji = inviscid_burgers_exact_jac1d(u_case2, dt, Dxec, Eye)
+        Wi = Ji @ basis_primary
+
+        row0 = isnap * n_primary
+        row1 = row0 + n_primary
+        C[row0:row1, :] = (ires[:, None] * Wi).T
+
+    return C
+
+
 def inviscid_burgers_implicit1d_lspg_pod_ann_case2_ecsw(
     grid_x,
     u0,

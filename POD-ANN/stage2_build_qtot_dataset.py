@@ -160,13 +160,13 @@ def _load_from_reuse_dataset_dirs(reuse_dataset_dirs, mu, t_vec, n_tot):
 def _finite_mean(values):
     arr = np.asarray(values, dtype=np.float64)
     arr = arr[np.isfinite(arr)]
-    return float(np.mean(arr)) if arr.size else "not_computed_for_reused_cases"
+    return float(np.mean(arr)) if arr.size else "not_computed"
 
 
 def _finite_max(values):
     arr = np.asarray(values, dtype=np.float64)
     arr = arr[np.isfinite(arr)]
-    return float(np.max(arr)) if arr.size else "not_computed_for_reused_cases"
+    return float(np.max(arr)) if arr.size else "not_computed"
 
 
 def main(argv=None):
@@ -200,6 +200,15 @@ def main(argv=None):
     parser.add_argument("--normal-eq-reg", type=float, default=1e-12)
     parser.add_argument("--save-state-snaps", action="store_true")
     parser.add_argument("--plot", action="store_true")
+    parser.add_argument(
+        "--compare-hdm",
+        action="store_true",
+        help=(
+            "For --source prom, also load/compute HDM snapshots to report a "
+            "state-space PROM-vs-HDM error. This is off by default because "
+            "PROM-ANN training only needs q_tot."
+        ),
+    )
     parser.add_argument(
         "--recompute-existing",
         action="store_true",
@@ -235,7 +244,6 @@ def main(argv=None):
     val_dir = os.path.join(out_dir, "val")
     val_per_mu_dir = os.path.join(val_dir, "per_mu")
     os.makedirs(per_mu_dir, exist_ok=True)
-    os.makedirs(args.snap_folder, exist_ok=True)
 
     mu_list = _parse_training_points(args)
     validation_mu_list, removed_validation_mu_list = _remove_validation_overlaps(
@@ -300,16 +308,17 @@ def main(argv=None):
                     )
                     continue
 
-            hdm_snaps = load_or_compute_snaps(
-                mu,
-                GRID_X,
-                U0,
-                float(args.dt),
-                int(args.num_steps),
-                snap_folder=args.snap_folder,
-            )
-
+            hdm_snaps = None
             if args.source == "projection":
+                os.makedirs(args.snap_folder, exist_ok=True)
+                hdm_snaps = load_or_compute_snaps(
+                    mu,
+                    GRID_X,
+                    U0,
+                    float(args.dt),
+                    int(args.num_steps),
+                    snap_folder=args.snap_folder,
+                )
                 q_tot = basis.T @ (hdm_snaps - u_ref[:, None])
                 rom_snaps = u_ref[:, None] + basis @ q_tot
                 stats = np.zeros((4,), dtype=np.float64)
@@ -331,9 +340,23 @@ def main(argv=None):
                     return_red_coords=True,
                 )
 
-            rel_state_error = float(
-                np.linalg.norm(hdm_snaps - rom_snaps) / (np.linalg.norm(hdm_snaps) or 1.0)
-            )
+            if args.source == "prom" and (args.compare_hdm or args.plot):
+                os.makedirs(args.snap_folder, exist_ok=True)
+                hdm_snaps = load_or_compute_snaps(
+                    mu,
+                    GRID_X,
+                    U0,
+                    float(args.dt),
+                    int(args.num_steps),
+                    snap_folder=args.snap_folder,
+                )
+
+            if hdm_snaps is None:
+                rel_state_error = np.nan
+            else:
+                rel_state_error = float(
+                    np.linalg.norm(hdm_snaps - rom_snaps) / (np.linalg.norm(hdm_snaps) or 1.0)
+                )
             elapsed = time.time() - t0
 
             np.save(os.path.join(mu_out, "mu.npy"), np.asarray(mu, dtype=np.float64))
@@ -343,7 +366,7 @@ def main(argv=None):
             if args.save_state_snaps:
                 np.save(os.path.join(mu_out, "rom_snaps.npy"), np.asarray(rom_snaps, dtype=np.float64))
 
-            if args.plot:
+            if args.plot and hdm_snaps is not None:
                 plot_snaps(
                     GRID_X,
                     hdm_snaps,
@@ -354,7 +377,10 @@ def main(argv=None):
                 )
 
             rows.append((tag, rel_state_error, elapsed))
-            print(f"[POD-ANN Stage2] q_tot shape={q_tot.shape} rel_state_error={rel_state_error:.3e}")
+            if np.isfinite(rel_state_error):
+                print(f"[POD-ANN Stage2] q_tot shape={q_tot.shape} rel_state_error={rel_state_error:.3e}")
+            else:
+                print(f"[POD-ANN Stage2] q_tot shape={q_tot.shape} rel_state_error=not_computed")
         return rows
 
     rows = build_split("train", mu_list, per_mu_dir)

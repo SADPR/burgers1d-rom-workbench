@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the standard 1D PROM-ANN Case 2 ECSW-HPROM comparison points."""
+"""Run the standard 1D HPROM-ANN Case 2 comparison points."""
 
 import argparse
 import csv
@@ -12,7 +12,7 @@ THIS_DIR = os.path.dirname(os.path.abspath(__file__))
 if THIS_DIR not in sys.path:
     sys.path.insert(0, THIS_DIR)
 
-from run_hprom_ann_case_2 import main as run_case2_hprom
+from run_hprom_ann_case_2 import DEFAULT_RESULTS_DIR, main as run_case2_hprom
 
 
 TEST_POINTS = (
@@ -24,20 +24,26 @@ TEST_POINTS = (
 
 def main(
     test_points=TEST_POINTS,
-    results_dir=os.path.join("Results", "PROM-ANN", "Case2HPROM"),
+    results_dir=DEFAULT_RESULTS_DIR,
     n_primary=10,
     model_path=None,
+    device="auto",
+    compute_ecsw=False,
+    ecsw_snapshot_percent=1.0,
+    ecsw_random_seed=42,
+    ecm_svd_tol=1e-8,
+    ecm_tol=1e-8,
 ):
     os.makedirs(results_dir, exist_ok=True)
     rows = []
 
     print("\n====================================================")
-    print("          1D PROM-ANN CASE 2 ECSW-HPROM SUITE")
+    print("              1D HPROM-ANN CASE 2 SUITE")
     print("====================================================")
 
     for i, (mu1, mu2) in enumerate(test_points, start=1):
         print("\n----------------------------------------------------")
-        print(f"[PROM-ANN-HPROM-SUITE] Case {i}/{len(test_points)}: mu1={mu1:.3f}, mu2={mu2:.4f}")
+        print(f"[HPROM-ANN-SUITE] Case {i}/{len(test_points)}: mu1={mu1:.3f}, mu2={mu2:.4f}")
         print("----------------------------------------------------")
         t0 = time.time()
         _, rel_err = run_case2_hprom(
@@ -46,6 +52,12 @@ def main(
             results_dir=results_dir,
             n_primary=n_primary,
             model_path=model_path,
+            device=device,
+            compute_ecsw=True if (compute_ecsw and i == 1) else False if compute_ecsw else None,
+            ecsw_snapshot_percent=ecsw_snapshot_percent,
+            ecsw_random_seed=ecsw_random_seed,
+            ecm_svd_tol=ecm_svd_tol,
+            ecm_tol=ecm_tol,
         )
         elapsed = time.time() - t0
         rows.append(
@@ -84,15 +96,35 @@ def main(
         file.write(f"summary_csv: {csv_path}\n")
         file.write(f"summary_txt: {txt_path}\n")
 
-    print(f"\n[PROM-ANN-HPROM-SUITE] Summary CSV saved: {csv_path}")
-    print(f"[PROM-ANN-HPROM-SUITE] Summary TXT saved: {txt_path}")
+    print(f"\n[HPROM-ANN-SUITE] Summary CSV saved: {csv_path}")
+    print(f"[HPROM-ANN-SUITE] Summary TXT saved: {txt_path}")
     return rows
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Run the standard 1D PROM-ANN Case 2 ECSW-HPROM points.")
-    parser.add_argument("--results-dir", default=os.path.join("Results", "PROM-ANN", "Case2HPROM"))
+    parser = argparse.ArgumentParser(description="Run the standard 1D HPROM-ANN Case 2 points.")
+    parser.add_argument("--results-dir", default=DEFAULT_RESULTS_DIR)
     parser.add_argument("--n-primary", type=int, default=10)
     parser.add_argument("--model-path", default=None)
+    parser.add_argument("--device", choices=("auto", "cpu", "cuda"), default="auto")
+    parser.add_argument(
+        "--compute-ecsw",
+        action="store_true",
+        help="Rebuild Case 2 ECSW weights on the first suite case, then reuse them for the remaining cases.",
+    )
+    parser.add_argument("--ecsw-snapshot-percent", type=float, default=1.0)
+    parser.add_argument("--ecsw-random-seed", type=int, default=42)
+    parser.add_argument("--ecm-svd-tol", type=float, default=1e-8)
+    parser.add_argument("--ecm-tol", type=float, default=1e-8)
     args = parser.parse_args()
-    main(results_dir=args.results_dir, n_primary=args.n_primary, model_path=args.model_path)
+    main(
+        results_dir=args.results_dir,
+        n_primary=args.n_primary,
+        model_path=args.model_path,
+        device=args.device,
+        compute_ecsw=args.compute_ecsw,
+        ecsw_snapshot_percent=args.ecsw_snapshot_percent,
+        ecsw_random_seed=args.ecsw_random_seed,
+        ecm_svd_tol=args.ecm_svd_tol,
+        ecm_tol=args.ecm_tol,
+    )
