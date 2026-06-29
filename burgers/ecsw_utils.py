@@ -1,8 +1,29 @@
 """1D ECSW/ECM utilities."""
 
 import numpy as np
+from scipy.optimize import nnls
 
 from .empirical_cubature_method import EmpiricalCubatureMethod
+
+
+def normalize_hyper_reduction_method(method):
+    aliases = {
+        "ecm": "ecm",
+        "empirical_cubature": "ecm",
+        "empirical-cubature": "ecm",
+        "cubature": "ecm",
+        "greedy": "ecm",
+        "ecsw": "ecsw",
+        "nnls": "ecsw",
+    }
+    key = str(method).strip().lower()
+    if key not in aliases:
+        raise ValueError(f"Unknown hyper-reduction method '{method}'. Use 'ecm' or 'ecsw'.")
+    return aliases[key]
+
+
+def hyper_reduction_label(method):
+    return normalize_hyper_reduction_method(method).upper()
 
 
 def generate_augmented_mesh_1d(num_cells, sample_inds):
@@ -41,6 +62,79 @@ def direct_left_singular_vectors(A, relative_tolerance=1e-8):
     return np.ascontiguousarray(u[:, :k], dtype=np.float64)
 
 
+def select_hyper_reduction_weights(
+    C,
+    method="ecm",
+    ecm_svd_tol=1e-8,
+    ecm_tol=1e-8,
+    nnls_maxiter=None,
+    weight_zero_tol=1e-12,
+    ecsw_num_subdomains=1,
+):
+    """Select nonnegative cell weights by ECM or Joshua-style block ECSW/NNLS."""
+    C = np.ascontiguousarray(C, dtype=np.float64)
+    if C.ndim != 2:
+        raise ValueError(f"Expected a 2D training matrix, got shape {C.shape}.")
+    if C.size == 0:
+        raise ValueError("Cannot select hyper-reduction weights from an empty matrix.")
+
+    method = normalize_hyper_reduction_method(method)
+    b = C.sum(axis=1)
+    denom = np.linalg.norm(b)
+
+    residual_basis_shape = None
+    if method == "ecm":
+        residual_basis = direct_left_singular_vectors(C.T, relative_tolerance=ecm_svd_tol)
+        residual_basis_shape = residual_basis.shape
+        selector = EmpiricalCubatureMethod(ECM_tolerance=ecm_tol)
+        selector.SetUp(residual_basis, constrain_sum_of_weights=True)
+        selector.Run()
+
+        selected = np.asarray(selector.z, dtype=int).reshape(-1)
+        selected_weights = np.asarray(selector.w, dtype=np.float64).reshape(-1)
+        weights = np.zeros(C.shape[1], dtype=np.float64)
+        weights[selected] = selected_weights
+    else:
+        num_subdomains = max(1, int(ecsw_num_subdomains))
+        weights = np.zeros(C.shape[1], dtype=np.float64)
+        for cols in np.array_split(np.arange(C.shape[1], dtype=int), num_subdomains):
+            if cols.size == 0:
+                continue
+            C_block = C[:, cols]
+            b_block = C_block.sum(axis=1)
+            block_scale = np.linalg.norm(b_block)
+            if block_scale <= 0.0:
+                continue
+            block_weights, _ = nnls(
+                np.ascontiguousarray(C_block / block_scale, dtype=np.float64),
+                b_block / block_scale,
+                maxiter=nnls_maxiter,
+            )
+            weights[cols] = np.asarray(block_weights, dtype=np.float64).reshape(-1)
+
+        weights[weights < 0.0] = 0.0
+        max_weight = float(np.max(weights)) if weights.size else 0.0
+        if max_weight > 0.0 and float(weight_zero_tol) > 0.0:
+            weights[weights <= float(weight_zero_tol) * max_weight] = 0.0
+        selected = np.flatnonzero(weights > 0.0)
+        selected_weights = weights[selected]
+
+    residual = float(np.linalg.norm(C @ weights - b) / denom) if denom > 0.0 else np.nan
+    return weights, {
+        "method": method,
+        "selected_cells": selected,
+        "selected_weights": selected_weights,
+        "num_nonzero_weights": int(selected.size),
+        "training_residual": residual,
+        "residual_basis_shape": residual_basis_shape,
+        "ecm_svd_tol": float(ecm_svd_tol),
+        "ecm_tol": float(ecm_tol),
+        "nnls_maxiter": None if nnls_maxiter is None else int(nnls_maxiter),
+        "weight_zero_tol": float(weight_zero_tol),
+        "ecsw_num_subdomains": int(num_subdomains) if method == "ecsw" else int(ecsw_num_subdomains),
+    }
+
+
 def build_ecsw_snapshot_plan(num_steps, num_mu, percent=1.0, random_seed=42):
     """Stratified-in-time ECSW current/previous snapshot selection."""
     candidates = np.arange(1, int(num_steps) + 1, dtype=int)
@@ -74,4 +168,3 @@ def build_ecsw_snapshot_plan(num_steps, num_mu, percent=1.0, random_seed=42):
         "num_selected_total": int(sum(x.size for x in selected_by_mu)),
         "random_seed": int(random_seed),
     }
-

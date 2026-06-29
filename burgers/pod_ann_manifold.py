@@ -235,7 +235,7 @@ def inviscid_burgers_implicit1d_lspg_pod_ann_case2_ecsw(
     return_red_coords=False,
 ):
     """
-    ECSW hyper-reduced Case-2 POD-ANN LSPG solve.
+    Sampled-weight Case-2 POD-ANN LSPG solve.
 
     The online unknown is still the primary coordinate q_p only. ECSW samples
     the residual cells and uses the augmented 1D stencil to evaluate the local
