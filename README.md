@@ -122,6 +122,12 @@ training parameter. The empirical cubature selector itself lives in
 `burgers/empirical_cubature_method.py` and is copied from the 2D Burgers
 workbench.
 
+## Operator Inference
+
+The OpInf and nonlinear-manifold experiments have been moved to the separate
+`/home/kratos/manifold-opinf-lab` repository. This workbench now stays focused
+on the Burgers FOM/POD/PROM/HPROM workflows.
+
 ## PROM-ANN Case 2
 
 The PROM-ANN Case 2 workflow follows the `Project_YvonMaday` idea:
